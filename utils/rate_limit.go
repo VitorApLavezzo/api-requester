@@ -4,13 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sync"
-	"time"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 type RateLimitClient struct {
+	ID          string
 	Client      *http.Client
 	MaxRetries  int
 	BaseBackoff time.Duration
@@ -27,8 +28,9 @@ type RateLimitClient struct {
 	LastRequest time.Time
 }
 
-func NewRateLimitClient() *RateLimitClient {
+func NewRateLimitClient(id string) *RateLimitClient {
 	return &RateLimitClient{
+		ID:          id,
 		Client:      &http.Client{},
 		MaxRetries:  5,
 		BaseBackoff: 1 * time.Second,
@@ -46,7 +48,7 @@ func (rl *RateLimitClient) Do(req *http.Request) (*http.Response, error) {
 		if wait < time.Second {
 			wait = time.Second
 		}
-		fmt.Printf("Esperando reset por header oficial: %v\n", wait)
+		fmt.Printf("[%s] Esperando reset por header oficial: %v\n", rl.ID, wait)
 		time.Sleep(wait)
 	}
 
@@ -65,19 +67,19 @@ func (rl *RateLimitClient) Do(req *http.Request) (*http.Response, error) {
 
 		if resp.StatusCode != http.StatusTooManyRequests {
 			rl.adjustDynamicRate(false)
-			
+
 			rl.mu.Lock()
 			rl.LastRequest = time.Now()
 			rl.mu.Unlock()
-			
+
 			return resp, nil
 		}
 
 		resp.Body.Close()
-		rl.adjustDynamicRate(true)               
+		rl.adjustDynamicRate(true)
 		wait := rl.getWaitTime(resp, attempt)
 
-		fmt.Printf("429 detectado. Tentativa %d/%d. Esperando %v...\n", attempt+1, rl.MaxRetries, wait)
+		fmt.Printf("[%s] 429 detectado. Tentativa %d/%d. Esperando %v...\n", rl.ID, attempt+1, rl.MaxRetries, wait)
 		time.Sleep(wait)
 	}
 
@@ -218,11 +220,10 @@ func (rl *RateLimitClient) adjustDynamicRate(hit429 bool) {
 
 		rl.SafeRate = newSafe
 		rl.DynamicRate = newSafe
-		fmt.Printf("Limite seguro encontrado e travado em: %d req/s\n", rl.SafeRate)
+		fmt.Printf("[%s] Limite seguro encontrado e travado em: %d req/s\n", rl.ID, rl.SafeRate)
 		return
 	}
 
 	nextRate := rl.DynamicRate + 1
-	fmt.Printf("Aumentando taxa de exploração para %d req/s\n", nextRate)
 	rl.DynamicRate = nextRate
 }
